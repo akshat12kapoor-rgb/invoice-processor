@@ -1,4 +1,8 @@
-import { signIn } from "@/lib/auth";
+import { isAllowed, signIn } from "@/lib/auth";
+
+export async function GET() {
+  return Response.json({ allowed: await isAllowed() }, { headers: { "Cache-Control": "no-store" } });
+}
 
 export async function POST(request: Request) {
   const { passcode } = await request.json().catch(() => ({}));

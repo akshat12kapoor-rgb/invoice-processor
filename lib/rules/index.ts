@@ -1,6 +1,8 @@
 import type {
+  Evidence,
   Extracted,
   Finding,
+  LineCheck,
   Outcome,
   PoCandidate,
   PriorInvoice,
@@ -8,38 +10,15 @@ import type {
   Vendor,
 } from "../types";
 import { RULES } from "./config";
+import { compareLines } from "./lines";
+import { close, inr, normaliseRef, orderKey, round2, similarity } from "./text";
 
 // Pure functions only: no AI, database or network. Same input, same decision.
 
-export const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+export { inr, itemKey, normaliseRef, orderKey, qty, round2, round3, similarity } from "./text";
+export * from "./lines";
 
-export const inr = (n: number) =>
-  "₹" + n.toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
-
-const close = (a: number, b: number, tolerance: number = RULES.roundingTolerance) =>
-  Math.abs(round2(a - b)) <= tolerance;
-
-/** "OFS/2026/0117" and "ofs-2026-117" are the same number. Separators are kept so 1-12 and 11-2 stay different. */
-export function normaliseRef(ref: string | null): string | null {
-  const runs = ref?.toUpperCase().match(/[A-Z]+|\d+/g);
-  if (!runs) return null;
-  return runs.map((r) => (/^\d/.test(r) ? r.replace(/^0+(?=\d)/, "") : r)).join("-");
-}
-
-const STOP = new Set(["the", "and", "for", "of", "per", "to", "with", "pvt", "ltd", "private", "limited", "llp", "co"]);
-const words = (s: string) =>
-  new Set((s.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((w) => w.length > 1 && !STOP.has(w)));
-
-/** Share of words two texts have in common, 0 to 1. */
-export function similarity(a: string, b: string): number {
-  const x = words(a);
-  const y = words(b);
-  if (!x.size || !y.size) return 0;
-  const shared = [...x].filter((w) => y.has(w)).length;
-  return shared / Math.min(x.size, y.size);
-}
-
-const pass = (code: string, title: string, detail: string): Finding => ({ code, status: "pass", title, detail });
+const pass = (code: string, title: string, detail: string, evidence?: Evidence[]): Finding => ({ code, status: "pass", title, detail, evidence });
 const review = (code: string, title: string, detail: string, extra: Partial<Finding> = {}): Finding => ({
   code,
   status: "review",
@@ -89,6 +68,7 @@ export function checkCompleteness(e: Extracted): Finding[] {
     out.push(
       review("currency", "Unexpected currency", `Invoice is in ${e.currency}; purchase orders are in ${RULES.currency}.`, {
         vendorQuery: `The invoice is in ${e.currency}, but our purchase orders are in ${RULES.currency}. Please confirm the amount in ${RULES.currency}.`,
+        evidence: [{ label: "Currency", source: "invoice", given: e.currency, onFile: RULES.currency, matches: false }],
       }),
     );
   }
@@ -126,11 +106,20 @@ export function checkArithmetic(e: Extracted): Finding[] {
       problems.push(`${inr(e.taxableAmount)} plus ${inr(e.taxAmount)} tax is ${inr(expected)}, but the total says ${inr(e.total)}`);
   }
 
+  const evidence: Evidence[] = [];
+  if (sum !== null && linesShouldEqual !== null)
+    evidence.push({ label: e.taxIncludedInPrices ? "Total stated" : "Subtotal stated", source: "invoice", given: inr(linesShouldEqual), onFile: `Its line items add up to ${inr(sum)}`, matches: close(sum, linesShouldEqual) });
+  if (!e.taxIncludedInPrices && e.taxableAmount !== null && e.taxAmount !== null && e.total !== null) {
+    const expected = round2(e.taxableAmount + e.taxAmount);
+    evidence.push({ label: "Total stated", source: "invoice", given: inr(e.total), onFile: `Subtotal plus tax is ${inr(expected)}`, matches: close(expected, e.total) });
+  }
+
   if (problems.length) {
     const text = problems.join("; ");
     return [
       review("arithmetic", "The numbers do not add up", text[0].toUpperCase() + text.slice(1) + ".", {
         vendorQuery: `The amounts do not add up: ${text}. Please check and send a corrected invoice.`,
+        evidence,
       }),
     ];
   }
@@ -147,7 +136,7 @@ export function checkArithmetic(e: Extracted): Finding[] {
   const how = e.taxIncludedInPrices
     ? "GST is included in the prices; the pre-tax value is"
     : "Line items and tax agree with the total; the pre-tax value is";
-  return [pass("arithmetic", "The numbers add up", `${how} ${inr(taxable!)}.`)];
+  return [pass("arithmetic", "The numbers add up", `${how} ${inr(taxable!)}.`, evidence)];
 }
 
 export const hasArithmeticProblem = (findings: Finding[]) =>
@@ -173,21 +162,40 @@ export function findVendor(e: Extracted, vendors: Vendor[]): Vendor | null {
 
 export const bareEmail = (s: string) => (s.match(/<([^>]+)>/)?.[1] ?? s).trim().toLowerCase();
 
-export function checkVendor(e: Extracted, vendor: Vendor | null, sender: string | null): Finding[] {
-  if (!vendor)
-    return [review("vendor_unknown", "Vendor is not on our list", `"${e.vendorName ?? "Unknown vendor"}" does not match any vendor we know.`)];
+const day = (at: string | Date) => new Date(at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 
+export function checkVendor(
+  e: Extracted,
+  vendor: Vendor | null,
+  sender: string | null,
+  context: { vendors?: Vendor[]; now?: Date } = {},
+): Finding[] {
+  const from = sender ? bareEmail(sender) : null;
+  const owner = from ? (context.vendors?.find((v) => v.email.toLowerCase() === from) ?? null) : null;
+  if (!vendor) {
+    const evidence: Evidence[] = [{ label: "Vendor", source: "invoice", given: e.vendorName, onFile: null, matches: false }];
+    if (from)
+      evidence.push({ label: "Sent from", source: "email", given: from, onFile: owner ? `${owner.name}'s address` : null, matches: null, link: owner ? vendorLink(owner) : undefined });
+    return [review("vendor_unknown", "Vendor is not on our list", `"${e.vendorName ?? "Unknown vendor"}" does not match any vendor we know.`, { evidence })];
+  }
+
+  const link = vendorLink(vendor);
   const out: Finding[] = [];
+  const listed: Evidence[] = [
+    { label: "Vendor", source: "invoice", given: e.vendorName, onFile: `${vendor.name}, ${vendor.status === "approved" ? "approved" : "approval pending"}`, matches: vendor.status === "approved", link },
+  ];
   out.push(
     vendor.status === "approved"
-      ? pass("vendor_approved", "Approved vendor", `${vendor.name} is on the approved list.`)
-      : review("vendor_unapproved", "Vendor is not approved yet", `${vendor.name} is known, but its approval is still pending.`),
+      ? pass("vendor_approved", "Approved vendor", `${vendor.name} is on the approved list.`, listed)
+      : review("vendor_unapproved", "Vendor is not approved yet", `${vendor.name} is known, but its approval is still pending.`, { evidence: listed }),
   );
 
+  const gstin = (matches: boolean): Evidence[] => [{ label: "GSTIN", source: "invoice", given: e.vendorGstin, onFile: vendor.gstin, matches, link }];
   if (!e.vendorGstin) {
     out.push(
       review("gstin_missing", "No GSTIN on the invoice", `Expected ${vendor.gstin} for ${vendor.name}.`, {
         vendorQuery: "The invoice does not show your GSTIN. Please send a copy that includes it.",
+        evidence: gstin(false),
       }),
     );
   } else if (cleanGstin(e.vendorGstin) !== vendor.gstin) {
@@ -196,27 +204,45 @@ export function checkVendor(e: Extracted, vendor: Vendor | null, sender: string 
         "gstin_mismatch",
         "GSTIN does not match our records",
         `The invoice shows ${e.vendorGstin}; our record for ${vendor.name} is ${vendor.gstin}.`,
-        { fraud: true },
+        { fraud: true, evidence: gstin(false) },
       ),
     );
   } else {
-    out.push(pass("gstin_match", "GSTIN matches", `${vendor.gstin} matches our record.`));
+    out.push(pass("gstin_match", "GSTIN matches", `${vendor.gstin} matches our record.`, gstin(true)));
   }
 
-  if (sender) {
+  if (from) {
+    const matches = from === vendor.email.toLowerCase();
+    const evidence: Evidence[] = [{ label: "Sent from", source: "email", given: from, onFile: vendor.email, matches, link }];
+    if (!matches && owner) evidence.push({ label: "Whose address is it?", source: "email", given: from, onFile: owner.name, matches: false, link: vendorLink(owner) });
     out.push(
-      bareEmail(sender) === vendor.email.toLowerCase()
-        ? pass("sender_match", "Sender address matches", "The email came from the address we hold for this vendor. This supports the invoice but does not prove it is genuine.")
+      matches
+        ? pass("sender_match", "Sender address matches", "The email came from the address we hold for this vendor. This supports the invoice but does not prove it is genuine.", evidence)
         : review(
             "sender_mismatch",
             "Email came from a different address",
-            `The invoice names ${vendor.name}, but it was sent from ${bareEmail(sender)}, which is not the address we hold for them.`,
-            { fraud: true },
+            `Sent from ${from}. On file for ${vendor.name}: ${vendor.email}. Does not match.${owner ? ` That address belongs to another vendor, ${owner.name}.` : ""}`,
+            { fraud: true, evidence },
           ),
     );
   }
+
+  // Changing a vendor's details and then invoicing is a common fraud, so a recent change is always pointed out.
+  for (const [what, at] of [["email", vendor.emailChangedAt], ["GSTIN", vendor.gstinChangedAt]] as const) {
+    if (!at || !context.now || (context.now.getTime() - new Date(at).getTime()) / 86_400_000 > RULES.recentChangeDays) continue;
+    out.push({
+      code: "vendor_changed",
+      status: "note",
+      title: `${vendor.name}'s ${what} on file changed recently`,
+      detail: `It was changed on ${day(at)}. The reason is in the vendor's history.`,
+      evidence: [{ label: `${what === "email" ? "Email" : "GSTIN"} on file`, source: "invoice", given: null, onFile: `Changed ${day(at)}`, matches: null, link }],
+    });
+  }
   return out;
 }
+
+const vendorLink = (v: Vendor) => ({ kind: "vendor", id: v.id, label: v.name }) as const;
+const orderLink = (po: { number: string }) => ({ kind: "order", id: po.number, label: po.number }) as const;
 
 // ---------------------------------------------------------------- duplicates
 
@@ -239,6 +265,7 @@ export function checkDuplicate(
           status: "reject",
           title: "This exact file was already processed",
           detail: `It is identical to invoice ${sameFile.invoiceNumber ?? "(no number)"}.`,
+          evidence: [{ label: "File", source: "invoice", given: "This PDF", onFile: "Same file, already processed", matches: false, link: runLink(sameFile) }],
         },
       ],
     };
@@ -253,7 +280,15 @@ export function checkDuplicate(
         : `"${e.invoiceNumber}" is the same invoice as "${sameNumber.invoiceNumber}", written differently.`;
     return {
       duplicateOf: sameNumber.runId,
-      findings: [{ code: "duplicate_number", status: "reject", title: "Already received from this vendor", detail: written }],
+      findings: [
+        {
+          code: "duplicate_number",
+          status: "reject",
+          title: "Already received from this vendor",
+          detail: written,
+          evidence: [{ label: "Invoice number", source: "invoice", given: e.invoiceNumber, onFile: `${sameNumber.invoiceNumber}, already received`, matches: false, link: runLink(sameNumber) }],
+        },
+      ],
     };
   }
 
@@ -274,12 +309,27 @@ export function checkDuplicate(
           "duplicate_possible",
           "Looks similar to an earlier invoice",
           `Same vendor and amount as ${similar.invoiceNumber ?? "an earlier invoice"}, dated ${similar.invoiceDate}. It could be a duplicate or a genuine instalment.`,
+          {
+            evidence: [
+              { label: "Total", source: "invoice", given: inr(e.total!), onFile: `${inr(similar.total!)} on ${similar.invoiceNumber ?? "an earlier invoice"}`, matches: false, link: runLink(similar) },
+              { label: "Invoice date", source: "invoice", given: e.invoiceDate, onFile: similar.invoiceDate, matches: false },
+            ],
+          },
         ),
       ],
     };
 
-  return { duplicateOf: null, findings: [pass("duplicate", "Not a duplicate", "No earlier invoice has this file, number or amount.")] };
+  return {
+    duplicateOf: null,
+    findings: [
+      pass("duplicate", "Not a duplicate", "No earlier invoice has this file, number or amount.", [
+        { label: "Invoice number", source: "invoice", given: e.invoiceNumber, onFile: "Not seen before", matches: true },
+      ]),
+    ],
+  };
 }
+
+const runLink = (p: PriorInvoice) => ({ kind: "run", id: p.runId, label: p.invoiceNumber ?? "earlier invoice" }) as const;
 
 // ---------------------------------------------------------------- PO matching
 
@@ -333,37 +383,43 @@ export function matchPo(
     .sort((a, b) => b.score - a.score);
 
   if (e.poReference) {
-    const ref = normaliseRef(e.poReference);
-    // Vendors often drop the prefix, e.g. "2026-1041" for "PO-2026-1041".
-    const po = pos.find((p) => {
-      const n = normaliseRef(p.number);
-      return n === ref || n === `PO-${ref}`;
-    });
+    const ref = orderKey(e.poReference);
+    const po = pos.find((p) => orderKey(p.number) === ref);
     const ask = {
       vendorQuery: `We could not match PO reference "${e.poReference}" to an open order with you. Please confirm the PO number.`,
     };
+    const evidence = (onFile: string | null, matches: boolean): Evidence[] => [
+      { label: "PO number", source: "invoice", given: e.poReference, onFile, matches, link: po ? orderLink(po) : undefined },
+    ];
     if (!po)
       return {
         po: null,
         candidates,
-        findings: [review("po_not_found", "Quoted PO does not exist", `No purchase order matches "${e.poReference}".`, ask)],
+        findings: [review("po_not_found", "Quoted PO does not exist", `No purchase order matches "${e.poReference}".`, { ...ask, evidence: evidence(null, false) })],
       };
     if (vendorId !== null && po.vendorId !== vendorId)
       return {
         po: null,
         candidates,
-        findings: [review("po_wrong_vendor", "Quoted PO belongs to another vendor", `${po.number} was not issued to this vendor.`, ask)],
+        findings: [
+          review("po_wrong_vendor", "Quoted PO belongs to another vendor", `${po.number} was not issued to this vendor.`, {
+            ...ask,
+            evidence: evidence(`${po.number}, issued to another vendor`, false),
+          }),
+        ],
       };
     if (po.status === "closed")
       return {
         po,
         candidates,
-        findings: [review("po_closed", "Purchase order is closed", `${po.number} is closed, so nothing more should be billed to it.`)],
+        findings: [
+          review("po_closed", "Purchase order is closed", `${po.number} is closed, so nothing more should be billed to it.`, { evidence: evidence(`${po.number}, closed`, false) }),
+        ],
       };
     return {
       po,
       candidates,
-      findings: [pass("po_match", "Purchase order found", `The invoice quotes ${po.number}: ${po.description}.`)],
+      findings: [pass("po_match", "Purchase order found", `The invoice quotes ${po.number}: ${po.description}.`, evidence(`${po.number}, open`, true))],
     };
   }
 
@@ -375,6 +431,7 @@ export function matchPo(
       findings: [
         review("po_none", "No matching purchase order", "The invoice quotes no PO, and none of this vendor's open orders is a good enough match.", {
           vendorQuery: "The invoice does not quote a purchase order. Please tell us which PO it relates to.",
+          evidence: [{ label: "PO number", source: "invoice", given: null, onFile: "No open order is a good match", matches: false }],
         }),
       ],
     };
@@ -389,6 +446,14 @@ export function matchPo(
           `The invoice quotes no PO. ${first.number} (${first.score}/100) and ${second.number} (${second.score}/100) are too close to choose between safely.`,
           {
             vendorQuery: `The invoice does not quote a purchase order, and it could relate to ${first.number} or ${second.number}. Please confirm which one.`,
+            evidence: [first, second].map((c) => ({
+              label: "Possible order",
+              source: "invoice" as const,
+              given: "No PO quoted",
+              onFile: `${c.number}, ${c.description} (${c.score}/100)`,
+              matches: null,
+              link: orderLink(c),
+            })),
           },
         ),
       ],
@@ -397,14 +462,21 @@ export function matchPo(
     po: pos.find((p) => p.number === first.number)!,
     candidates,
     findings: [
-      pass("po_inferred", "Purchase order inferred", `The invoice quotes no PO, but ${first.number} is a clear match (${first.score}/100): ${first.reasons.join(", ")}.`),
+      pass("po_inferred", "Purchase order inferred", `The invoice quotes no PO, but ${first.number} is a clear match (${first.score}/100): ${first.reasons.join(", ")}.`, [
+        { label: "PO number", source: "invoice", given: "Not quoted", onFile: `${first.number} fits (${first.score}/100)`, matches: true, link: orderLink(first) },
+      ]),
     ],
   };
 }
 
 // ---------------------------------------------------------------- amounts
 
-export function checkAmount(e: Extracted, taxable: number | null, po: PurchaseOrder | null): Finding[] {
+export function checkAmount(
+  e: Extracted,
+  taxable: number | null,
+  po: PurchaseOrder | null,
+  lines: LineCheck[] = compareLines(e, taxable, po),
+): Finding[] {
   if (!po) return [];
   const out: Finding[] = [];
 
@@ -414,6 +486,16 @@ export function checkAmount(e: Extracted, taxable: number | null, po: PurchaseOr
     const left = remaining(po);
     const tolerance = poTolerance(po);
     const over = round2(taxable - left);
+    const evidence: Evidence[] = [
+      {
+        label: "Amount before tax",
+        source: "invoice",
+        given: inr(taxable),
+        onFile: `${inr(left)} left of ${inr(po.amount)}`,
+        matches: over <= tolerance,
+        link: orderLink(po),
+      },
+    ];
     const history = po.billed > 0 ? ` ${inr(po.billed)} of ${inr(po.amount)} was already billed.` : "";
     if (over > tolerance) {
       out.push(
@@ -423,57 +505,50 @@ export function checkAmount(e: Extracted, taxable: number | null, po: PurchaseOr
           `This invoice is ${inr(taxable)} before tax, but ${po.number} has ${inr(left)} left.${history} It is ${inr(over)} over, beyond the ${inr(tolerance)} allowed.`,
           {
             vendorQuery: `This invoice is ${inr(taxable)} before tax, but ${po.number} has ${inr(left)} left to bill. Please send a corrected invoice, or details of the approved change.`,
+            evidence,
           },
         ),
       );
     } else if (over > 0) {
-      out.push(pass("within_tolerance", "Within tolerance", `${inr(over)} over the ${inr(left)} left on ${po.number}, inside the ${inr(tolerance)} allowed.${history}`));
+      out.push(pass("within_tolerance", "Within tolerance", `${inr(over)} over the ${inr(left)} left on ${po.number}, inside the ${inr(tolerance)} allowed.${history}`, evidence));
     } else if (over === 0) {
-      out.push(pass("amount_exact", "Amount matches the PO", `${inr(taxable)} before tax is exactly what is left on ${po.number}.${history}`));
+      out.push(pass("amount_exact", "Amount matches the PO", `${inr(taxable)} before tax is exactly what is left on ${po.number}.${history}`, evidence));
     } else {
-      out.push(pass("amount_partial", "Part-invoice within the PO", `${inr(taxable)} before tax fits in the ${inr(left)} left on ${po.number}.${history}`));
+      out.push(pass("amount_partial", "Part-invoice within the PO", `${inr(taxable)} before tax fits in the ${inr(left)} left on ${po.number}.${history}`, evidence));
     }
   }
 
   // Matching totals can hide a wrong unit price, so compare those too.
-  const unmatched: string[] = [];
-  let compared = 0;
-  for (const l of e.lines) {
-    const best = po.lines
-      .map((p) => ({ p, s: similarity(l.description, p.description) }))
-      .sort((a, b) => b.s - a.s)[0];
-    if (!best || best.s < 0.5) {
-      unmatched.push(l.description);
-      continue;
-    }
-    if (l.unitPrice === null) continue;
-    // PO prices exclude GST, so take it out of tax-inclusive prices first.
-    const rate = e.taxIncludedInPrices ? (e.taxRatePercent ?? impliedRate(e, taxable)) : 0;
-    if (rate === null) continue;
-    const price = round2(l.unitPrice / (1 + rate / 100));
-    compared++;
-    if (price > round2(best.p.unitPrice * (1 + RULES.unitPriceTolerancePercent / 100))) {
-      out.push(
-        review("unit_price", "Unit price is higher than agreed", `"${l.description}" is billed at ${inr(price)} each; ${po.number} agreed ${inr(best.p.unitPrice)}.`, {
-          vendorQuery: `"${l.description}" is billed at ${inr(price)} each, but ${po.number} agreed ${inr(best.p.unitPrice)}. Please correct the price or explain the change.`,
-        }),
-      );
-    }
+  const priced = lines.filter((l) => l.po && l.unitPrice !== null);
+  const evidence = (l: LineCheck): Evidence => ({
+    label: `Rate for ${l.po!.description}`,
+    source: "invoice",
+    given: inr(l.unitPrice!),
+    onFile: inr(l.po!.unitPrice),
+    matches: !l.priceTooHigh,
+    link: orderLink(po),
+  });
+  for (const l of priced.filter((x) => x.priceTooHigh)) {
+    const [price, agreed] = [inr(l.unitPrice!), inr(l.po!.unitPrice)];
+    out.push(
+      review("unit_price", "Unit price is higher than agreed", `"${l.description}" is billed at ${price} each; ${po.number} agreed ${agreed}.`, {
+        vendorQuery: `"${l.description}" is billed at ${price} each, but ${po.number} agreed ${agreed}. Please correct the price or explain the change.`,
+        evidence: [evidence(l)],
+      }),
+    );
   }
-  if (compared && !out.some((f) => f.code === "unit_price"))
-    out.push(pass("unit_price", "Unit prices match the PO", `${compared} line${compared > 1 ? "s" : ""} compared with ${po.number}.`));
+  if (priced.length && !priced.some((l) => l.priceTooHigh))
+    out.push(pass("unit_price", "Unit prices match the PO", `${priced.length} line${priced.length > 1 ? "s" : ""} compared with ${po.number}.`, priced.map(evidence)));
+  const unmatched = lines.filter((l) => !l.po);
   if (unmatched.length)
     out.push({
       code: "line_unmatched",
       status: "note",
       title: "Item not listed on the PO",
-      detail: `Could not find on ${po.number}: ${unmatched.join(", ")}.`,
+      detail: `Could not find on ${po.number}: ${unmatched.map((l) => l.description).join(", ")}.`,
+      evidence: unmatched.map((l) => ({ label: "Item", source: "invoice", given: l.description, onFile: null, matches: false, link: orderLink(po) })),
     });
   return out;
-}
-
-function impliedRate(e: Extracted, taxable: number | null) {
-  return taxable && e.total !== null ? (e.total / taxable - 1) * 100 : null;
 }
 
 // ---------------------------------------------------------------- decision
@@ -498,6 +573,7 @@ export function decide(findings: Finding[]): { outcome: Outcome; fraud: boolean;
     ["duplicate", ["duplicate"]],
     ["purchase order", ["po_match", "po_inferred"]],
     ["amount", ["amount_exact", "amount_partial", "within_tolerance"]],
+    ["delivery", ["receipt_ok", "receipt_not_needed"]],
   ];
   const absent = need.filter(([, codes]) => !codes.some((c) => passed.has(c))).map(([name]) => name);
   if (absent.length)

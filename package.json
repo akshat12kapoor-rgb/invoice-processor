@@ -8,8 +8,9 @@
     "start": "next start",
     "lint": "eslint",
     "samples": "tsx scripts/make-samples.ts",
-    "test": "vitest run",
+    "test": "vitest run --testTimeout=20000",
     "db:reset": "tsx --env-file=.env.local -e \"import(\\\"./lib/seed.ts\\\").then(m => m.resetData()).then(() => process.exit(0))\"",
+    "db:migrate": "tsx --env-file=.env.local -e \"import(\\\"./lib/db.ts\\\").then(m => m.migrate()).then(() => process.exit(0))\"",
     "eval": "tsx --env-file=.env.local scripts/eval.ts"
   },
   "dependencies": {

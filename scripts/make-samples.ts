@@ -1,9 +1,11 @@
 /**
  * Draws the sample invoices in different vendor layouts and records what is printed on each.
  * "Scans" are pictures of a page: skewed, soft, and with no readable text layer.
+ * Draws only the files that are missing, so existing samples stay byte for byte the same. Delete one to redraw it.
  */
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { PDFDocument } from "pdf-lib";
 import { chromium, type Browser } from "playwright";
 import type { Extracted } from "../lib/types";
@@ -66,6 +68,31 @@ const samples: Sample[] = [
       taxableAmount: 66000, taxRatePercent: 18, taxAmount: 11880, total: 77880,
     },
   },
+  {
+    file: "6-short-delivery", layout: "modern", address: "Plot 14, MIDC Bhosari, Pune 411026", expect: { outcome: "review", code: "receipt_short" },
+    data: {
+      ...base, vendorName: "Sahyadri Packaging Pvt Ltd", vendorGstin: "27AAAAS1111A1Z1", invoiceNumber: "SPL-26-0921", invoiceDate: "2026-12-23", poReference: "PO-2026-1063",
+      lines: [{ description: "Printed gift boxes, medium", quantity: 1000, unitPrice: 32, amount: 32000 }],
+      taxableAmount: 32000, taxRatePercent: 18, taxAmount: 5760, total: 37760,
+    },
+  },
+  // Both are correct. Only the address they are emailed from decides what happens.
+  {
+    file: "7-email-before-update", layout: "classic", address: "Sector C, Govindpura, Bhopal 462023", expect: { outcome: "approve" },
+    data: {
+      ...base, vendorName: "Vindhya Safety Supplies", vendorGstin: "23AAAAV7777G1Z7", invoiceNumber: "VSS/26/1187", invoiceDate: "2026-12-21", poReference: "PO-2026-1071",
+      lines: [{ description: "Safety helmet, ventilated", quantity: 150, unitPrice: 420, amount: 63000 }],
+      taxableAmount: 63000, taxRatePercent: 18, taxAmount: 11340, total: 74340,
+    },
+  },
+  {
+    file: "8-email-after-update", layout: "classic", address: "Sector C, Govindpura, Bhopal 462023", expect: { outcome: "approve" },
+    data: {
+      ...base, vendorName: "Vindhya Safety Supplies", vendorGstin: "23AAAAV7777G1Z7", invoiceNumber: "VSS/26/1194", invoiceDate: "2026-12-24", poReference: "PO-2026-1072",
+      lines: [{ description: "Nitrile work gloves, pair", quantity: 800, unitPrice: 55, amount: 44000 }],
+      taxableAmount: 44000, taxRatePercent: 18, taxAmount: 7920, total: 51920,
+    },
+  },
 ];
 
 const money = (n: number) => n.toLocaleString("en-IN", { minimumFractionDigits: 2 });
@@ -117,10 +144,12 @@ async function main() {
   const browser = await chromium.launch();
   const expected: Record<string, unknown> = {};
   for (const s of samples) {
-    const pdf = await render(browser, s);
-    await writeFile(`public/samples/${s.file}.pdf`, pdf);
+    const target = `public/samples/${s.file}.pdf`;
+    const kept = existsSync(target);
+    const pdf = kept ? await readFile(target) : await render(browser, s);
+    if (!kept) await writeFile(target, pdf);
     expected[createHash("sha256").update(pdf).digest("hex")] = { file: s.file, expect: s.expect, extracted: s.data };
-    console.log(`${s.file}.pdf  ${Math.round(pdf.length / 1024)} KB`);
+    console.log(`${s.file}.pdf  ${Math.round(pdf.length / 1024)} KB${kept ? "  (kept)" : ""}`);
   }
   await browser.close();
   await writeFile("tests/expected.json", JSON.stringify(expected, null, 2) + "\n");

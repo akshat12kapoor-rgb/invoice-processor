@@ -2,7 +2,7 @@ import { after } from "next/server";
 import { denied, isAllowed, viewerJson } from "@/lib/auth";
 import { expireStuckRuns, getPos, getRun, getVendors, pool } from "@/lib/db";
 import { processRun, retryRun, ReviewError, reviewRun } from "@/lib/pipeline/run";
-import { sendReply } from "@/lib/reply";
+import { ReplyError, sendReply } from "@/lib/reply";
 
 export const maxDuration = 300;
 
@@ -22,8 +22,9 @@ export async function GET(_: Request, { params }: Context) {
   return viewerJson({
     run,
     events: events.rows,
-    vendor: vendors.find((v) => v.id === run.vendor_id) ?? null,
-    pos: pos.filter((p) => p.vendorId === run.vendor_id),
+    // For the person deciding now. What the decision used is in run.records, which never changes.
+    pos: pos.filter((p) => p.vendorId === run.vendor_id && p.vendorId !== null),
+    versions: Object.fromEntries([...vendors.map((v) => [`vendor:${v.id}`, v.version]), ...pos.map((p) => [`order:${p.number}`, p.version])]),
     original: original && { id: original.id, invoiceNumber: original.extracted?.invoiceNumber ?? null },
   });
 }
@@ -47,7 +48,7 @@ export async function POST(request: Request, { params }: Context) {
     }
     return Response.json({ ok: true });
   } catch (err) {
-    if (err instanceof ReviewError) return Response.json({ error: err.message }, { status: 409 });
+    if (err instanceof ReviewError || err instanceof ReplyError) return Response.json({ error: err.message }, { status: 409 });
     throw err;
   }
 }

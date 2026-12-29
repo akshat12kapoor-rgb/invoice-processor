@@ -12,7 +12,7 @@ export async function GET() {
     pool().query(
       `select r.id, r.source, r.filename, r.sender, r.status, r.outcome, r.final_status, r.fraud, r.explanation, r.po_number,
               r.created_at, r.started_at, r.finished_at, r.reply->>'status' as reply_status, r.reply->>'kind' as reply_kind,
-              coalesce(v.name, r.extracted->>'vendorName') as vendor, r.extracted->>'invoiceNumber' as invoice_number,
+              coalesce(r.records->'vendor'->>'name', v.name, r.extracted->>'vendorName') as vendor, r.extracted->>'invoiceNumber' as invoice_number,
               (r.extracted->>'total')::numeric as total
        from runs r left join vendors v on v.id = r.vendor_id order by r.created_at desc limit 200`,
     ),

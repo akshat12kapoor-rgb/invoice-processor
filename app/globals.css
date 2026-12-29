@@ -6,6 +6,7 @@
   --color-ink: #1b2320;
   --color-muted: #5b6661;
   --color-line: #dde1dd;
+  --color-line-strong: #868f8a; /* borders of form fields: 3:1 against white */
   --color-ok: #0b6b43;
   --color-ok-soft: #e2f3ea;
   --color-warn: #8a4b00;
@@ -24,6 +25,12 @@
 body {
   background: var(--color-canvas);
   color: var(--color-ink);
+}
+
+/* The browser default is too faint to read. */
+::placeholder {
+  color: var(--color-muted);
+  opacity: 1;
 }
 
 :focus-visible {

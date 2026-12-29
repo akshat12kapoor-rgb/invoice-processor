@@ -52,13 +52,30 @@ export async function refreshDraft(runId: string): Promise<Reply | null> {
   return reply;
 }
 
+/** The reply could not be sent as it stands, for a reason the person can act on. */
+export class ReplyError extends Error {}
+
 export async function sendReply(runId: string): Promise<Reply> {
+  // The vendor's address may have been edited after this was drafted. Never send to the old one, and
+  // never switch silently: redraft it and let the person look again.
+  const run = await getRun(runId);
+  if (run?.reply && ["draft", "failed"].includes(run.reply.status)) {
+    const vendor = (await getVendors()).find((v) => v.id === run.vendor_id);
+    if (vendor?.email !== run.reply.to || vendor.status !== "approved") {
+      const fresh = await refreshDraft(runId);
+      throw new ReplyError(
+        fresh
+          ? `The email on file for ${vendor!.name} changed after this was drafted. It is now addressed to ${fresh.to}. Check it, then send again.`
+          : "This vendor is no longer approved, so the reply was withdrawn.",
+      );
+    }
+  }
   // Claim the draft first, so a double click cannot send it twice.
   const claimed = await pool().query(
     `update runs set reply = jsonb_set(reply, '{status}', '"sending"') where id = $1 and reply->>'status' in ('draft','failed') returning reply`,
     [runId],
   );
-  if (!claimed.rowCount) throw new Error("There is no unsent reply for this invoice");
+  if (!claimed.rowCount) throw new ReplyError("There is no unsent reply for this invoice");
   const reply: Reply = claimed.rows[0].reply;
   // Without a verified domain Resend only delivers to the account owner, so the demo can redirect there.
   const deliveredTo = process.env.DEMO_REPLY_TO || reply.to;

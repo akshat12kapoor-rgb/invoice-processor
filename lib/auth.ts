@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
+import { maskEmails } from "./mask";
 
 const COOKIE = "ap_session";
 const token = (passcode: string) => createHmac("sha256", passcode).update("invoice-processor-session").digest("hex");
@@ -27,9 +28,9 @@ export async function signIn(attempt: string): Promise<boolean> {
 
 export const denied = () => Response.json({ error: "Enter the passcode to continue", needsPasscode: true }, { status: 401 });
 
-/** The dashboard is public but senders are real people, so visitors see n•••@example.com. */
+/** Every screen is public, so all data goes out through here with email addresses masked. */
 export async function viewerJson(data: unknown): Promise<Response> {
   const json = JSON.stringify(data);
-  const body = (await isAllowed()) ? json : json.replace(/([A-Za-z0-9])[A-Za-z0-9._%+-]*@(?=[A-Za-z0-9])/g, "$1•••@");
+  const body = (await isAllowed()) ? json : maskEmails(json);
   return new Response(body, { headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 }

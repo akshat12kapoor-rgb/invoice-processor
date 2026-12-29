@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { Badge, Card, money, Problem, took, useLive, when } from "@/components/ui";
+import { inputLook } from "@/components/editor";
+import { Badge, Button, Card, Empty, linkLook, Loading, money, PageHeader, Stale, Table, took, useLive, waited, when, type Column, type Sort } from "@/components/ui";
 
 type Row = {
   id: string;
@@ -26,39 +27,61 @@ type Row = {
 };
 type Data = { runs: Row[]; inbound: { sender: string; subject: string | null; note: string; created_at: string }[] };
 
+const LIMIT = 200; // the most the server sends
 const active = (r: Row) => r.status === "queued" || r.status === "running";
-const FILTERS = {
-  all: { label: "All", test: () => true },
-  review: { label: "Needs review", test: (r: Row) => !active(r) && r.final_status !== "approved" && r.final_status !== "rejected" },
+const waiting = (r: Row) => !active(r) && r.final_status !== "approved" && r.final_status !== "rejected";
+const STATUS = {
+  all: { label: "Any status", test: () => true },
+  review: { label: "Needs review", test: waiting },
   approved: { label: "Approved", test: (r: Row) => r.final_status === "approved" },
   rejected: { label: "Rejected", test: (r: Row) => r.final_status === "rejected" },
+  active: { label: "Processing", test: active },
 };
+const SOURCE = { upload: "Upload", email: "Email", seed: "History" };
 const REPLY: Record<string, string> = { draft: "Draft ready", sending: "Sending", sent: "Sent", failed: "Not sent" };
+const statusOrder = (r: Row) => (active(r) ? 0 : waiting(r) ? 1 : r.final_status === "approved" ? 2 : 3);
+const name = (r: Row) => r.vendor ?? r.filename;
+
+const COLUMNS: Column<Row>[] = [
+  {
+    head: "Invoice",
+    sort: (r) => name(r).toLowerCase(),
+    cell: (r) => (
+      <>
+        <Link href={`/runs/${r.id}`} className={`font-medium ${linkLook}`}>
+          {name(r)}
+        </Link>
+        <span className="block text-muted">{r.invoice_number ?? "No number read yet"}</span>
+      </>
+    ),
+  },
+  { head: "Received", sort: (r) => Date.parse(r.created_at), cell: (r) => <span className="whitespace-nowrap">{when(r.created_at)}{r.finished_at && r.source !== "seed" && <span className="block text-muted">took {took(r.started_at, r.finished_at)}</span>}</span> },
+  { head: "Source", sort: (r) => SOURCE[r.source], cell: (r) => SOURCE[r.source] },
+  { head: "Order", sort: (r) => r.po_number ?? "", cell: (r) => (r.po_number ? <Link href={`/records/orders/${encodeURIComponent(r.po_number)}`} className={`whitespace-nowrap ${linkLook}`}>{r.po_number}</Link> : "—") },
+  { head: "Total", right: true, sort: (r) => r.total ?? -1, cell: (r) => money(r.total) },
+  { head: "Status", sort: statusOrder, cell: (r) => <Badge run={r} /> },
+  { head: "Reply", cell: (r) => <span className="whitespace-nowrap">{r.reply_status ? REPLY[r.reply_status] : "—"}</span> },
+];
 
 export default function DashboardPage() {
   const { data, error } = useLive<Data>("/api/runs", (d) => (d?.runs.some(active) ? 1000 : 2500));
-  const [filter, setFilter] = useState<keyof typeof FILTERS>("all");
-  if (!data) return error ? <Problem>{error}</Problem> : <p className="text-muted">Loading…</p>;
+  if (!data) return <Loading error={error} />;
 
   const live = data.runs.filter((r) => r.source !== "seed");
   const auto = live.filter((r) => r.outcome === "approve").length;
   const decided = live.filter((r) => r.outcome).length;
-  const waiting = live.filter(FILTERS.review.test);
-  const held = waiting.reduce((s, r) => s + (r.total ?? 0), 0);
-  const shown = data.runs.filter(FILTERS[filter].test);
-
+  const queue = live.filter(waiting);
   const stats = [
+    { label: "Waiting for a person", value: queue.length, note: queue.length ? `${money(queue.reduce((s, r) => s + (r.total ?? 0), 0))} on hold` : "nothing to do" },
     { label: "Processed", value: decided, note: "since the last reset" },
     { label: "Approved automatically", value: auto, note: decided ? `${Math.round((auto / decided) * 100)}% needed no one` : "none yet" },
-    { label: "Waiting for a person", value: waiting.length, note: waiting.length ? `${money(held)} on hold` : "nothing to do" },
-    { label: "Rejected", value: live.filter(FILTERS.rejected.test).length, note: "by the rules or a person" },
+    { label: "Rejected", value: live.filter(STATUS.rejected.test).length, note: "by the rules or a person" },
   ];
 
   return (
     <div className="grid grid-cols-1 gap-8">
-      <h1 className="text-3xl font-semibold tracking-tight">Dashboard</h1>
-      {error && <Problem>{error}</Problem>}
-
+      <PageHeader title="Dashboard" />
+      <Stale error={error} />
       <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line lg:grid-cols-4">
         {stats.map((s) => (
           <div key={s.label} className="bg-surface p-5">
@@ -68,94 +91,15 @@ export default function DashboardPage() {
           </div>
         ))}
       </dl>
-
-      {waiting.length > 0 && (
-        <Card>
-          <h2 className="border-b border-line px-5 py-4 font-semibold">Review queue</h2>
-          <ul className="divide-y divide-line">
-            {waiting.map((r) => (
-              <li key={r.id}>
-                <Link href={`/runs/${r.id}`} className="grid gap-1 px-5 py-4 hover:bg-canvas">
-                  <span className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-medium">
-                      {r.vendor ?? r.filename} <span className="font-normal text-muted">{r.invoice_number}</span>
-                    </span>
-                    <span className="flex items-center gap-3">
-                      <span className="tabular-nums">{money(r.total)}</span>
-                      <Badge run={r} />
-                    </span>
-                  </span>
-                  <span className="line-clamp-2 max-w-prose text-sm text-muted">{r.explanation ?? "Processing stopped. Open it to retry."}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      )}
-
-      <Card>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3">
-          <h2 className="font-semibold">All invoices</h2>
-          <div className="flex flex-wrap gap-1">
-            {(Object.keys(FILTERS) as (keyof typeof FILTERS)[]).map((k) => (
-              <button
-                key={k}
-                type="button"
-                aria-pressed={filter === k}
-                onClick={() => setFilter(k)}
-                className={`min-h-9 cursor-pointer rounded-lg px-3 text-sm ${filter === k ? "bg-ink text-white" : "text-muted hover:text-ink"}`}
-              >
-                {FILTERS[k].label}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-3xl text-left text-sm">
-            <thead className="text-muted">
-              <tr>
-                {["Invoice", "Source", "PO", "Total", "Status", "Reply", "Time"].map((h) => (
-                  <th key={h} className={`px-5 py-3 font-medium ${h === "Total" ? "text-right" : ""}`}>
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line border-t border-line">
-              {shown.map((r) => (
-                <tr key={r.id} className="hover:bg-canvas">
-                  <td className="px-5 py-3">
-                    <Link href={`/runs/${r.id}`} className="font-medium underline-offset-2 hover:underline">
-                      {r.vendor ?? r.filename}
-                    </Link>
-                    <span className="block text-muted">{r.invoice_number ?? "No number read yet"}</span>
-                  </td>
-                  <td className="px-5 py-3">{{ upload: "Upload", email: "Email", seed: "History" }[r.source]}</td>
-                  <td className="whitespace-nowrap px-5 py-3">{r.po_number ?? "—"}</td>
-                  <td className="px-5 py-3 text-right tabular-nums">{money(r.total)}</td>
-                  <td className="px-5 py-3">
-                    <Badge run={r} />
-                  </td>
-                  <td className="whitespace-nowrap px-5 py-3">{r.reply_status ? REPLY[r.reply_status] : "—"}</td>
-                  <td className="whitespace-nowrap px-5 py-3">
-                    {when(r.created_at)}
-                    {r.source !== "seed" && <span className="block text-muted">{took(r.started_at, r.finished_at)}</span>}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {!shown.length && <p className="px-5 py-8 text-center text-muted">No invoices here yet.</p>}
-        </div>
-      </Card>
-
+      <Queue rows={queue} />
+      <Invoices rows={data.runs} />
       {data.inbound.length > 0 && (
         <Card>
           <h2 className="border-b border-line px-5 py-4 font-semibold">Emails with something skipped</h2>
           <ul className="divide-y divide-line text-sm">
             {data.inbound.map((m) => (
               <li key={m.created_at + m.sender} className="flex flex-wrap justify-between gap-x-6 gap-y-1 px-5 py-3">
-                <span>
+                <span className="min-w-0 break-words">
                   <span className="font-medium">{m.sender}</span> <span className="text-muted">{m.subject}</span>
                   <span className="block text-muted">{m.note}</span>
                 </span>
@@ -166,5 +110,141 @@ export default function DashboardPage() {
         </Card>
       )}
     </div>
+  );
+}
+
+/** What a person has to deal with, oldest or largest first. */
+function Queue({ rows }: { rows: Row[] }) {
+  const [by, setBy] = useState<"oldest" | "largest">("oldest");
+  const age = (r: Row) => Date.parse(r.created_at);
+  const sorted = rows.toSorted((a, b) => (by === "largest" ? (b.total ?? 0) - (a.total ?? 0) || age(a) - age(b) : age(a) - age(b)));
+  return (
+    <Card>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3">
+        <h2 className="font-semibold">Review queue</h2>
+        {rows.length > 1 && (
+          <div role="group" aria-label="Sort the queue" className="flex gap-1">
+            {(["oldest", "largest"] as const).map((k) => (
+              <button
+                key={k}
+                type="button"
+                aria-pressed={by === k}
+                onClick={() => setBy(k)}
+                className={`min-h-10 cursor-pointer rounded-lg px-3 text-sm ${by === k ? "bg-ink font-semibold text-white" : "text-muted hover:text-ink"}`}
+              >
+                {k === "oldest" ? "Oldest first" : "Largest first"}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {!rows.length && <Empty>Nothing is waiting for a person.</Empty>}
+      <ul className="divide-y divide-line">
+        {sorted.map((r) => (
+          <li key={r.id}>
+            <Link href={`/runs/${r.id}`} className="grid gap-1 px-5 py-4 hover:bg-canvas">
+              <span className="flex flex-wrap items-center justify-between gap-2">
+                <span className="min-w-0 break-words font-medium">
+                  {name(r)} <span className="font-normal text-muted">{r.invoice_number}</span>
+                </span>
+                <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                  <span className="text-sm text-muted">waiting {waited(r.created_at)}</span>
+                  <span className="font-semibold tabular-nums">{money(r.total)}</span>
+                  <Badge run={r} />
+                </span>
+              </span>
+              <span className="line-clamp-2 max-w-prose text-sm text-muted">
+                {r.status === "failed" ? "Processing stopped. Open it to try again." : r.explanation?.replace(/^Held for a person to check(, with a fraud warning)?\. /, "")}
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+function Invoices({ rows }: { rows: Row[] }) {
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState<keyof typeof STATUS>("all");
+  const [source, setSource] = useState("all");
+  const [fraud, setFraud] = useState(false);
+  const [sort, setSort] = useState<Sort>({ by: "Received", down: true });
+
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  const text = (r: Row) => [r.vendor, r.filename, r.invoice_number, r.po_number, r.sender, r.total, money(r.total)].join(" ").toLowerCase();
+  const value = COLUMNS.find((c) => c.head === sort.by)!.sort!;
+  const shown = rows
+    .filter((r) => STATUS[status].test(r) && (source === "all" || r.source === source) && (!fraud || r.fraud) && words.every((w) => text(r).includes(w)))
+    .toSorted((a, b) => {
+      const [x, y] = [value(a), value(b)];
+      return (x < y ? -1 : x > y ? 1 : 0) * (sort.down ? -1 : 1);
+    });
+  const filtered = Boolean(words.length || status !== "all" || source !== "all" || fraud);
+  const clear = () => {
+    setSearch("");
+    setStatus("all");
+    setSource("all");
+    setFraud(false);
+  };
+  const toggle = (by: string) => setSort({ by, down: sort.by === by ? !sort.down : by === "Received" || by === "Total" });
+
+  return (
+    <Card>
+      <h2 className="px-5 pt-4 font-semibold">All invoices</h2>
+      <div className="grid gap-3 border-b border-line px-5 py-4 text-sm sm:grid-cols-2 lg:grid-cols-[1fr_11rem_11rem_auto]">
+        <input type="search" aria-label="Search invoices" placeholder="Search vendor, invoice, PO or amount" value={search} onChange={(e) => setSearch(e.target.value)} className={inputLook} />
+        <select aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value as keyof typeof STATUS)} className={inputLook}>
+          {Object.entries(STATUS).map(([k, s]) => (
+            <option key={k} value={k}>
+              {s.label}
+            </option>
+          ))}
+        </select>
+        <select aria-label="Source" value={source} onChange={(e) => setSource(e.target.value)} className={inputLook}>
+          <option value="all">Any source</option>
+          {Object.entries(SOURCE).map(([k, label]) => (
+            <option key={k} value={k}>
+              {label}
+            </option>
+          ))}
+        </select>
+        <label className="flex min-h-10 cursor-pointer items-center gap-2">
+          <input type="checkbox" checked={fraud} onChange={(e) => setFraud(e.target.checked)} className="size-5 accent-ink" />
+          Fraud warnings only
+        </label>
+        {/* Column headings do the sorting on wide screens; phones show cards, so they get a list instead. */}
+        <select
+          aria-label="Sort by"
+          value={`${sort.by}:${sort.down}`}
+          onChange={(e) => {
+            const [by, down] = e.target.value.split(":");
+            setSort({ by, down: down === "true" });
+          }}
+          className={`md:hidden ${inputLook}`}
+        >
+          {COLUMNS.filter((c) => c.sort).flatMap((c) => [true, false].map((down) => (
+            <option key={`${c.head}:${down}`} value={`${c.head}:${down}`}>
+              {`${c.head}, ${{ Received: ["newest first", "oldest first"], Total: ["largest first", "smallest first"] }[c.head]?.[down ? 0 : 1] ?? (down ? "Z to A" : "A to Z")}`}
+            </option>
+          )))}
+        </select>
+      </div>
+      <p role="status" className="flex flex-wrap items-center gap-x-3 px-5 pt-3 text-sm text-muted">
+        {shown.length} of {rows.length} invoices{rows.length === LIMIT && `, the latest ${LIMIT}`}
+      </p>
+      {shown.length > 0 ? (
+        <Table caption="All invoices" columns={COLUMNS} rows={shown} rowKey={(r) => r.id} sort={sort} onSort={toggle} />
+      ) : (
+        <Empty>
+          <p>{filtered ? "No invoices match these filters." : "No invoices yet. Process one to see it here."}</p>
+          {filtered && (
+            <Button tone="quiet" className="mt-4" onClick={clear}>
+              Clear filters
+            </Button>
+          )}
+        </Empty>
+      )}
+    </Card>
   );
 }

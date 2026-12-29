@@ -13,4 +13,10 @@ export const RULES = {
   /** Inferring a PO when the invoice does not quote one (scores are 0-100). */
   poMinScore: 60,
   poMinLead: 15,
+  /** Share of words an invoice item and a PO item must have in common to compare prices... */
+  itemMatch: 0.5,
+  /** ...and to count as the same item when checking deliveries. */
+  itemMatchSure: 0.75,
+  /** An invoice shows a note if the vendor's email or GSTIN on file was changed this recently. */
+  recentChangeDays: 30,
 } as const;

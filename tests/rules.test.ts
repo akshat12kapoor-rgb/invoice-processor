@@ -3,7 +3,9 @@ import {
   checkAmount,
   checkCompleteness,
   checkDuplicate,
+  checkReceipt,
   checkVendor,
+  compareLines,
   decide,
   findVendor,
   matchPo,
@@ -19,6 +21,7 @@ const vendor: Vendor = {
   gstin: "27AAAAS1111A1Z1",
   email: "ap@sahyadri.example",
   status: "approved",
+  version: 1,
 };
 const po: PurchaseOrder = {
   number: "PO-2026-1041",
@@ -27,7 +30,11 @@ const po: PurchaseOrder = {
   amount: 1000,
   billed: 0,
   status: "open",
-  lines: [{ description: "Corrugated boxes", quantity: 10, unitPrice: 100 }],
+  lines: [{ id: "l1", description: "Corrugated boxes", quantity: 10, unitPrice: 100 }],
+  receiptNeeded: true,
+  receipts: [{ id: "d1", receivedOn: "2026-12-10", reference: "DN-1", lines: [{ lineId: "l1", quantity: 10 }], version: 1 }],
+  billedLines: [],
+  version: 1,
 };
 const invoice = (over: Partial<Extracted> = {}): Extracted => ({
   vendorName: "Sahyadri Packaging",
@@ -67,6 +74,7 @@ function run(
     ...checkDuplicate(e, v?.id ?? null, opts.hash ?? "new", opts.prior ?? []).findings,
     ...match.findings,
     ...checkAmount(e, taxable, match.po),
+    ...checkReceipt(compareLines(e, taxable, match.po), match.po),
   ];
   return { ...decide(findings), codes: findings.filter((f) => f.status !== "pass").map((f) => f.code), findings };
 }
@@ -194,7 +202,7 @@ describe("inferring a PO", () => {
   const other: PurchaseOrder = {
     ...po,
     number: "PO-2026-1099",
-    lines: [{ description: "Printer toner", quantity: 1, unitPrice: 5000 }],
+    lines: [{ id: "l1", description: "Printer toner", quantity: 1, unitPrice: 5000 }],
     amount: 5000,
   };
   it("picks a clear winner", () =>

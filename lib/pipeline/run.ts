@@ -1,20 +1,24 @@
 import { createHash, randomUUID } from "node:crypto";
-import { getPos, getPrior, getRun, getVendors, lockDecisions, pool, transaction, type EventRow } from "../db";
+import { getPos, getPrior, getRun, getVendors, lockDecisions, pool, transaction, type Db, type EventRow } from "../db";
 import { extract } from "../extract";
 import { refreshDraft, sendReply } from "../reply";
 import {
   checkAmount,
   checkCompleteness,
   checkDuplicate,
+  checkReceipt,
   checkVendor,
+  compareLines,
   decide,
   findVendor,
   hasArithmeticProblem,
   matchPo,
   taxableValue,
+  toBilledLines,
 } from "../rules";
+import { RULES } from "../rules/config";
 import { loadPdf, removePdf, savePdf } from "../storage";
-import { STAGES, type Extracted, type Finding, type PriorInvoice, type PurchaseOrder, type StageId, type Vendor } from "../types";
+import { STAGES, type Extracted, type Finding, type PriorInvoice, type PurchaseOrder, type Snapshot, type StageId, type Vendor } from "../types";
 
 export const MAX_BYTES = 4 * 1024 * 1024; // Vercel refuses requests over 4.5 MB
 
@@ -55,12 +59,12 @@ export async function createRun(input: {
 
 type StageResult = { status: EventRow["status"]; summary: string; data?: unknown };
 
-async function record(runId: string, stage: StageId, r: StageResult) {
-  await pool().query(
+async function record(runId: string, stage: StageId, r: StageResult, db: Db = pool()) {
+  await db.query(
     `insert into run_events (run_id, stage, status, summary, data, finished_at)
      values ($1,$2,$3::text,$4,$5, case when $3::text = 'running' then null else clock_timestamp() end)
      on conflict (run_id, stage) do update
-       set status = excluded.status, summary = excluded.summary, data = excluded.data, finished_at = excluded.finished_at`,
+       set status = excluded.status, summary = excluded.summary, data = excluded.data, finished_at = coalesce(run_events.finished_at, excluded.finished_at)`,
     [runId, stage, r.status, r.summary, r.data === undefined ? null : JSON.stringify(r.data)],
   );
 }
@@ -75,21 +79,29 @@ const fromFindings = (findings: Finding[], data: object = {}): StageResult => {
   };
 };
 
-/** Every rule, in order. Run once for display and again, under lock, for the decision. */
+/** Every rule, in order. Run once to show progress and again, under the lock, for the decision. */
 function evaluate(e: Extracted, hash: string, sender: string | null, vendors: Vendor[], pos: PurchaseOrder[], prior: PriorInvoice[]) {
   const vendor = findVendor(e, vendors);
   const taxable = taxableValue(e);
   const match = matchPo(e, taxable, vendor?.id ?? null, pos);
   const duplicate = checkDuplicate(e, vendor?.id ?? null, hash, prior);
-  return {
-    vendor,
-    taxable,
-    match,
-    duplicate,
-    validate: checkCompleteness(e),
-    vendorFindings: checkVendor(e, vendor, sender),
-    amount: checkAmount(e, taxable, match.po),
-  };
+  const now = new Date();
+  const lines = compareLines(e, taxable, match.po);
+  const validate = checkCompleteness(e);
+  const vendorFindings = checkVendor(e, vendor, sender, { vendors, now });
+  const amount = checkAmount(e, taxable, match.po, lines);
+  const receipt = checkReceipt(lines, match.po);
+  const needsPo: StageResult = { status: "skipped", summary: "Needs a purchase order to compare with" };
+  const snapshot: Snapshot = { at: now.toISOString(), vendor, po: match.po, lines, rules: RULES };
+  const stages: [StageId, StageResult][] = [
+    ["validate", fromFindings(validate)],
+    ["vendor", fromFindings(vendorFindings)],
+    ["duplicate", fromFindings(duplicate.findings, { duplicateOf: duplicate.duplicateOf })],
+    ["po", fromFindings(match.findings, { candidates: match.candidates })],
+    ["amount", match.po ? fromFindings(amount) : needsPo],
+    ["receipt", match.po ? fromFindings(receipt) : needsPo],
+  ];
+  return { vendor, taxable, match, duplicate, snapshot, stages, findings: [...validate, ...vendorFindings, ...duplicate.findings, ...match.findings, ...amount, ...receipt] };
 }
 
 export async function processRun(runId: string): Promise<void> {
@@ -143,25 +155,21 @@ export async function processRun(runId: string): Promise<void> {
 
     const [vendors, pos, prior] = await Promise.all([getVendors(), getPos(), getPrior(runId)]);
     const v = evaluate(e, run.file_hash, run.sender, vendors, pos, prior);
-    await stage("validate", () => fromFindings(v.validate));
-    await stage("vendor", () => fromFindings(v.vendorFindings));
-    await stage("duplicate", () => fromFindings(v.duplicate.findings, { duplicateOf: v.duplicate.duplicateOf }));
-    await stage("po", () => fromFindings(v.match.findings, { candidates: v.match.candidates }));
-    await stage("amount", () =>
-      v.match.po ? fromFindings(v.amount) : { status: "skipped", summary: "Needs a purchase order to compare with" },
-    );
+    for (const [id, result] of v.stages) await stage(id, () => result);
 
     await stage("decide", () =>
       transaction(async (c): Promise<StageResult> => {
         await lockDecisions(c);
-        // Another invoice may have been approved since the checks above, so check again under the lock.
+        // Another invoice may have been approved, or a record edited, since the checks above. So check
+        // again under the lock, and show and save this result: it is the one the decision is based on.
         const f = evaluate(e, run.file_hash, run.sender, await getVendors(c), await getPos(c), await getPrior(runId, c));
-        const findings = [...f.validate, ...f.vendorFindings, ...f.duplicate.findings, ...f.match.findings, ...f.amount];
+        for (const [id, result] of f.stages) await record(runId, id, result, c);
+        const { findings } = f;
         const d = decide(findings);
         const final = { approve: "approved", review: "review", reject: "rejected" }[d.outcome];
         await c.query(
           `update runs set status = 'done', outcome = $2, final_status = $3, fraud = $4, findings = $5, candidates = $6, explanation = $7,
-             vendor_id = $8, po_number = $9, duplicate_of = $10, taxable = $11, error = null, finished_at = clock_timestamp() where id = $1`,
+             vendor_id = $8, po_number = $9, duplicate_of = $10, taxable = $11, records = $12, billed_lines = $13, error = null, finished_at = clock_timestamp() where id = $1`,
           [
             runId,
             d.outcome,
@@ -174,6 +182,8 @@ export async function processRun(runId: string): Promise<void> {
             f.match.po?.number ?? null,
             f.duplicate.duplicateOf,
             f.taxable,
+            JSON.stringify(f.snapshot),
+            JSON.stringify(toBilledLines(f.snapshot.lines)),
           ],
         );
         return {
@@ -237,6 +247,8 @@ export async function reviewRun(runId: string, decision: "approve" | "reject", n
     if (!run || run.final_status !== "review") throw new ReviewError("This invoice is not waiting for review");
     if (!note.trim()) throw new ReviewError("Please add a short note explaining the decision");
     let po = run.po_number;
+    let seen: Snapshot | null = null;
+    let billed = run.billed_lines;
     if (decision === "approve") {
       if (!run.vendor_id || run.taxable === null)
         throw new ReviewError("The vendor and pre-tax amount must be known before this can be approved");
@@ -245,12 +257,18 @@ export async function reviewRun(runId: string, decision: "approve" | "reject", n
       po = poNumber || po;
       const order = (await getPos(c)).find((p) => p.number === po);
       if (!order || order.vendorId !== run.vendor_id) throw new ReviewError("Choose one of this vendor's purchase orders first");
+      // Save what the person was looking at, and count these quantities against the order they chose.
+      const lines = compareLines(run.extracted!, run.taxable, order);
+      seen = { at: new Date().toISOString(), vendor, po: order, lines, rules: RULES };
+      billed = toBilledLines(lines);
     }
-    await c.query("update runs set final_status = $2, review_note = $3, po_number = $4 where id = $1", [
+    await c.query("update runs set final_status = $2, review_note = $3, po_number = $4, billed_lines = $5, review = $6 where id = $1", [
       runId,
       decision === "approve" ? "approved" : "rejected",
       note.trim().slice(0, 1000),
       po,
+      billed && JSON.stringify(billed),
+      JSON.stringify({ decision, at: new Date().toISOString(), records: seen }),
     ]);
   });
   await refreshDraft(runId);

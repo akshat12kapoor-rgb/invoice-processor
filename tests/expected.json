@@ -149,5 +149,87 @@
       "taxAmount": 11880,
       "total": 77880
     }
+  },
+  "3222e9a62e536a7726424ff3681cd649f8ba3dad036c1f5d97a513e470981f9e": {
+    "file": "6-short-delivery",
+    "expect": {
+      "outcome": "review",
+      "code": "receipt_short"
+    },
+    "extracted": {
+      "currency": "INR",
+      "taxIncludedInPrices": false,
+      "vendorName": "Sahyadri Packaging Pvt Ltd",
+      "vendorGstin": "27AAAAS1111A1Z1",
+      "invoiceNumber": "SPL-26-0921",
+      "invoiceDate": "2026-12-23",
+      "poReference": "PO-2026-1063",
+      "lines": [
+        {
+          "description": "Printed gift boxes, medium",
+          "quantity": 1000,
+          "unitPrice": 32,
+          "amount": 32000
+        }
+      ],
+      "taxableAmount": 32000,
+      "taxRatePercent": 18,
+      "taxAmount": 5760,
+      "total": 37760
+    }
+  },
+  "3502515e01ba6da80f1b7585086c42dc79305bfab476ea7be32b7705ac9a8c5d": {
+    "file": "7-email-before-update",
+    "expect": {
+      "outcome": "approve"
+    },
+    "extracted": {
+      "currency": "INR",
+      "taxIncludedInPrices": false,
+      "vendorName": "Vindhya Safety Supplies",
+      "vendorGstin": "23AAAAV7777G1Z7",
+      "invoiceNumber": "VSS/26/1187",
+      "invoiceDate": "2026-12-21",
+      "poReference": "PO-2026-1071",
+      "lines": [
+        {
+          "description": "Safety helmet, ventilated",
+          "quantity": 150,
+          "unitPrice": 420,
+          "amount": 63000
+        }
+      ],
+      "taxableAmount": 63000,
+      "taxRatePercent": 18,
+      "taxAmount": 11340,
+      "total": 74340
+    }
+  },
+  "77c460319943a05c180705664495cd7989116019e2d3919f62ccb73c74750b9d": {
+    "file": "8-email-after-update",
+    "expect": {
+      "outcome": "approve"
+    },
+    "extracted": {
+      "currency": "INR",
+      "taxIncludedInPrices": false,
+      "vendorName": "Vindhya Safety Supplies",
+      "vendorGstin": "23AAAAV7777G1Z7",
+      "invoiceNumber": "VSS/26/1194",
+      "invoiceDate": "2026-12-24",
+      "poReference": "PO-2026-1072",
+      "lines": [
+        {
+          "description": "Nitrile work gloves, pair",
+          "quantity": 800,
+          "unitPrice": 55,
+          "amount": 44000
+        }
+      ],
+      "taxableAmount": 44000,
+      "taxRatePercent": 18,
+      "taxAmount": 7920,
+      "total": 51920
+    }
   }
 }
