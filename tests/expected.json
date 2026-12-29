@@ -1,0 +1,153 @@
+{
+  "d2e6b6ed4cd3cb4d97a9092088f1c027923ef323ff2a33b5d80bad2268153c6d": {
+    "file": "1-happy-path",
+    "expect": {
+      "outcome": "approve"
+    },
+    "extracted": {
+      "currency": "INR",
+      "taxIncludedInPrices": false,
+      "vendorName": "Sahyadri Packaging Pvt Ltd",
+      "vendorGstin": "27AAAAS1111A1Z1",
+      "invoiceNumber": "SPL-26-0893",
+      "invoiceDate": "2026-12-18",
+      "poReference": "PO-2026-1041",
+      "lines": [
+        {
+          "description": "Corrugated boxes 5-ply",
+          "quantity": 1200,
+          "unitPrice": 45,
+          "amount": 54000
+        },
+        {
+          "description": "Printed BOPP tape rolls",
+          "quantity": 300,
+          "unitPrice": 100,
+          "amount": 30000
+        }
+      ],
+      "taxableAmount": 84000,
+      "taxRatePercent": 18,
+      "taxAmount": 15120,
+      "total": 99120
+    }
+  },
+  "be42b04efa5305cf74178454ed73e8225774fec2388b4939b62c97b55838763a": {
+    "file": "2-split-po-overrun",
+    "expect": {
+      "outcome": "review",
+      "code": "over_po"
+    },
+    "extracted": {
+      "currency": "INR",
+      "taxIncludedInPrices": false,
+      "vendorName": "Kaveri Freight Lines",
+      "vendorGstin": "29AAAAK2222B1Z2",
+      "invoiceNumber": "KFL-2612-044",
+      "invoiceDate": "2026-12-22",
+      "poReference": "PO-2026-1038",
+      "lines": [
+        {
+          "description": "Mumbai to Pune freight trip",
+          "quantity": 6,
+          "unitPrice": 12500,
+          "amount": 75000
+        }
+      ],
+      "taxableAmount": 75000,
+      "taxRatePercent": 5,
+      "taxAmount": 3750,
+      "total": 78750
+    }
+  },
+  "88349b2004f2142f8586b030da68f42f01c05997bf490a2a80dede78b3a13245": {
+    "file": "3-duplicate-rescanned",
+    "expect": {
+      "outcome": "reject",
+      "code": "duplicate_number"
+    },
+    "extracted": {
+      "currency": "INR",
+      "taxIncludedInPrices": false,
+      "vendorName": "Orbit Facility Services",
+      "vendorGstin": "24AAAAO5555E1Z5",
+      "invoiceNumber": "OFS-2026-117",
+      "invoiceDate": "2026-12-01",
+      "poReference": "PO-2026-1035",
+      "lines": [
+        {
+          "description": "Housekeeping services, November",
+          "quantity": 1,
+          "unitPrice": 45000,
+          "amount": 45000
+        }
+      ],
+      "taxableAmount": 45000,
+      "taxRatePercent": 18,
+      "taxAmount": 8100,
+      "total": 53100
+    }
+  },
+  "336e1594cc6a18faac44841134d80e9938523dd4a047a8f8485f8997b0286ace": {
+    "file": "4-no-po-two-matches",
+    "expect": {
+      "outcome": "review",
+      "code": "po_ambiguous"
+    },
+    "extracted": {
+      "currency": "INR",
+      "taxIncludedInPrices": false,
+      "vendorName": "Nimbus Hosting Services",
+      "vendorGstin": "36AAAAN3333C1Z3",
+      "invoiceNumber": "NHS-10482",
+      "invoiceDate": "2026-12-20",
+      "poReference": null,
+      "lines": [
+        {
+          "description": "Cloud hosting, October to December",
+          "quantity": 3,
+          "unitPrice": 20000,
+          "amount": 60000
+        }
+      ],
+      "taxableAmount": 60000,
+      "taxRatePercent": 18,
+      "taxAmount": 10800,
+      "total": 70800
+    }
+  },
+  "b433360b1a87db2dcb706816fd59a5c578893464bb580db243bb229b2762caee": {
+    "file": "5-scan-totals-wrong",
+    "expect": {
+      "outcome": "review",
+      "code": "arithmetic"
+    },
+    "extracted": {
+      "currency": "INR",
+      "taxIncludedInPrices": false,
+      "vendorName": "Deccan Print Works",
+      "vendorGstin": "27AAAAD4444D1Z4",
+      "invoiceNumber": "DPW/26-27/318",
+      "invoiceDate": "2026-12-19",
+      "poReference": "PO-2026-1049",
+      "lines": [
+        {
+          "description": "Product brochures A4 colour",
+          "quantity": 5000,
+          "unitPrice": 8,
+          "amount": 40000
+        },
+        {
+          "description": "Store posters A2",
+          "quantity": 500,
+          "unitPrice": 40,
+          "amount": 20000
+        }
+      ],
+      "taxableAmount": 66000,
+      "taxRatePercent": 18,
+      "taxAmount": 11880,
+      "total": 77880
+    }
+  }
+}
