@@ -8,6 +8,12 @@ beforeAll(() => {
   for (const k of ["VERCEL", "BLOB_READ_WRITE_TOKEN", "RESEND_API_KEY", "DEMO_VENDOR_EMAIL"]) vi.stubEnv(k, "");
 });
 
+const cookie = vi.hoisted(() => ({ value: "" }));
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ value: cookie.value }), set: (_: string, value: string) => void (cookie.value = value) }) }));
+
+import { POST as postEmail } from "../app/api/emails/[id]/route";
+import { GET as getRuns } from "../app/api/runs/route";
+import { signIn } from "../lib/auth";
 import { getChanges, getPos, getRun, getVendors, lockDecisions, migrate, pool, transaction } from "../lib/db";
 import * as extractor from "../lib/extract";
 import { createRun, processRun, retryRun, reviewRun } from "../lib/pipeline/run";
@@ -331,5 +337,50 @@ describe("updating an older database", () => {
     expect(po.billedLines).toMatchObject([{ lineId: null, quantity: null }]); // unknown, not zero
     expect(await getRun(run.id)).toMatchObject({ outcome: "approve", records: null });
     expect((await submit("7-email-before-update")).explanation).toContain("No delivery recorded");
+  });
+});
+
+describe("emails that were not taken in", () => {
+  const add = async (n: number) =>
+    (await pool().query("insert into inbound_log (email_id, sender, subject, note, created_at) values ($1, 'someone@new.example', 'Invoice', 'Unknown sender', now() + $2 * interval '1 second') returning id", [`e${n}`, n])).rows[0].id as string;
+  const mark = async (id: string, body: unknown) => (await postEmail(new Request("http://x", { method: "POST", body: JSON.stringify(body) }), { params: Promise.resolve({ id }) })).status;
+  const listed = async () => (await (await getRuns()).json()).inbound as { id: string; sender: string }[];
+  beforeEach(async () => {
+    vi.stubEnv("APP_PASSCODE", "test-only");
+    cookie.value = "";
+    return () => vi.stubEnv("APP_PASSCODE", undefined);
+  });
+
+  it("stay listed, newest first, until marked, and come back on undo", async () => {
+    const [a, b] = [await add(1), await add(2)];
+    await signIn("test-only");
+    expect((await listed()).map((e) => e.id)).toEqual([b, a]);
+    expect(await mark(b, { handled: true })).toBe(200);
+    expect((await listed()).map((e) => e.id)).toEqual([a]);
+    expect(await mark(b, { handled: false })).toBe(200);
+    expect((await listed()).map((e) => e.id)).toEqual([b, a]);
+  });
+  it("need the passcode to mark, and hide addresses without it", async () => {
+    const id = await add(1);
+    expect(await mark(id, { handled: true })).toBe(401);
+    expect(await listed()).toMatchObject([{ id, sender: "s•••@new.example" }]);
+  });
+  it("refuse an unknown email or action", async () => {
+    const id = await add(1);
+    await signIn("test-only");
+    for (const wrong of ["999999", "abc", "1 or 1=1"]) expect(await mark(wrong, { handled: true })).toBe(404);
+    for (const body of [null, {}, { handled: "yes" }]) expect(await mark(id, body)).toBe(400);
+    expect(await listed()).toHaveLength(1);
+  });
+  it("are cleared by a reset", async () => {
+    await add(1);
+    await resetData();
+    expect(await listed()).toEqual([]);
+  });
+  it("are still listed after updating a version 2 database", async () => {
+    const id = await add(1);
+    await pool().query("alter table inbound_log drop column handled_at; update schema_version set version = 2");
+    await Promise.all([migrate(), migrate()]);
+    expect(await listed()).toMatchObject([{ id }]);
   });
 });

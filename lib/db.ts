@@ -101,9 +101,12 @@ create table if not exists record_changes (
 create index if not exists record_changes_record on record_changes (kind, record_id);
 alter table runs add column if not exists records jsonb;
 alter table runs add column if not exists billed_lines jsonb;
-alter table runs add column if not exists review jsonb;`;
+alter table runs add column if not exists review jsonb;
 
-const SCHEMA_VERSION = 2;
+-- Version 3: emails that were not taken in stay on the dashboard until someone deals with them.
+alter table inbound_log add column if not exists handled_at timestamptz;`;
+
+const SCHEMA_VERSION = 3;
 
 /** Brings the database up to date. Safe to repeat, and does nothing once it is current. */
 export async function migrate(): Promise<void> {

@@ -7,7 +7,7 @@ import { billedOf, receivedOf } from "./records";
 import { Button, money, Problem } from "./ui";
 
 type FormProps = { onSaved: (id: string) => void; onCancel: () => void };
-const frame = "grid gap-5 rounded-xl border border-line-strong bg-surface p-5";
+const frame = "grid gap-4 rounded-md border border-line-strong bg-surface p-4";
 
 // Each form keeps the record as it was when opened. Its version goes back with the save, so if someone
 // else saved in the meantime the server says so instead of overwriting their change.
@@ -30,7 +30,7 @@ export function VendorForm({ vendor, onSaved, onCancel }: FormProps & { vendor?:
         void editor.save(values);
       }}
     >
-      <div className="grid gap-5 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Vendor name" error={editor.fields.name}>
           {(p) => <input {...p} autoFocus autoComplete="off" value={values.name} onChange={(e) => set({ name: e.target.value })} />}
         </Field>
@@ -90,9 +90,9 @@ export function OrderForm({ order, vendors, onSaved, onCancel }: FormProps & { o
         void editor.save({ ...values, lines: rows.map(({ id, description, quantity, unitPrice }) => ({ id, description, quantity, unitPrice })) });
       }}
     >
-      <div className="grid gap-5 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-2">
         {!start && (
-          <Field label="PO number" error={fields.number} hint="This cannot be changed later, because invoices quote it.">
+          <Field label="Order number" error={fields.number} hint="This cannot be changed later, because invoices quote it.">
             {(p) => <input {...p} autoFocus autoComplete="off" value={values.number} onChange={(e) => set({ number: e.target.value })} placeholder="PO-2026-1080" />}
           </Field>
         )}
@@ -122,8 +122,8 @@ export function OrderForm({ order, vendors, onSaved, onCancel }: FormProps & { o
         <Field label="Delivery check" error={fields.receiptNeeded} hint="Goods are paid for only once they are recorded as received.">
           {(p) => (
             <select {...p} value={values.receiptNeeded ? "yes" : "no"} onChange={(e) => set({ receiptNeeded: e.target.value === "yes" })}>
-              <option value="yes">Goods: receipt needed</option>
-              <option value="no">Service: no receipt needed</option>
+              <option value="yes">Goods: delivery needed</option>
+              <option value="no">Service: no delivery needed</option>
             </select>
           )}
         </Field>
@@ -131,14 +131,14 @@ export function OrderForm({ order, vendors, onSaved, onCancel }: FormProps & { o
 
       <fieldset className="grid min-w-0 gap-3">
         <legend className="mb-2 font-semibold">Items, before GST</legend>
-        <div aria-hidden className={`hidden gap-3 text-sm text-muted md:grid ${columns}`}>
+        <div aria-hidden className={`hidden gap-3 text-muted md:grid ${columns}`}>
           <span>Item</span>
           <span>Quantity</span>
           <span>Rate (₹)</span>
           <span className="text-right">Amount</span>
         </div>
         {rows.map((r, i) => (
-          <div key={r.key} className={`grid gap-3 max-md:rounded-lg max-md:border max-md:border-line max-md:p-4 ${columns}`}>
+          <div key={r.key} className={`grid gap-3 max-md:rounded max-md:border max-md:border-line max-md:p-4 ${columns}`}>
             <Field label={`Item ${i + 1}`} hideLabel error={fields[`lines.${i}.description`]}>
               {(p) => <input {...p} autoComplete="off" value={r.description} onChange={(e) => setRow(r.key, { description: e.target.value })} />}
             </Field>
@@ -148,7 +148,7 @@ export function OrderForm({ order, vendors, onSaved, onCancel }: FormProps & { o
             <Field label={`Item ${i + 1} rate (₹)`} hideLabel error={fields[`lines.${i}.unitPrice`]}>
               {(p) => <input {...p} inputMode="decimal" autoComplete="off" value={r.unitPrice} onChange={(e) => setRow(r.key, { unitPrice: e.target.value })} />}
             </Field>
-            <span className="flex min-h-10 items-center text-sm tabular-nums md:justify-end">{amount(r) ? money(amount(r)) : "—"}</span>
+            <span className="flex min-h-10 items-center tabular-nums md:justify-end">{amount(r) ? money(amount(r)) : "—"}</span>
             <Button
               tone="quiet"
               disabled={rows.length === 1}
@@ -173,7 +173,7 @@ export function OrderForm({ order, vendors, onSaved, onCancel }: FormProps & { o
           >
             Add another item
           </Button>
-          <p className="text-sm">
+          <p>
             Order value <span className="text-base font-semibold tabular-nums">{money(total)}</span>
           </p>
         </div>
@@ -208,7 +208,7 @@ export function ReceiptForm({ order, receipt, onSaved, onCancel }: FormProps & {
       }}
     >
       <h3 className="font-semibold">{start ? `Correct delivery ${start.reference}` : "Record a delivery"}</h3>
-      <div className="grid gap-5 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Date received" error={fields.receivedOn}>
           {(p) => <input {...p} type="date" autoFocus value={values.receivedOn} onChange={(e) => set({ receivedOn: e.target.value })} />}
         </Field>

@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 import type { RULES } from "@/lib/rules/config";
 import type { PurchaseOrder, RecordChange, RecordLink, Vendor } from "@/lib/types";
-import { Badge, Empty, linkLook, money, Tag, useLive, when } from "./ui";
+import { ShowMore } from "./controls";
+import { Badge, linkLook, money, None, Tag, useLive, when } from "./ui";
 
 export type InvoiceRow = { id: string; vendorId: string; poNumber: string | null; number: string | null; taxable: number | null; status: string; final_status: string | null; fraud: boolean; at: string };
 export type Records = { vendors: Vendor[]; orders: PurchaseOrder[]; changes: RecordChange[]; invoices: InvoiceRow[]; rules: typeof RULES };
@@ -26,14 +28,14 @@ export function DeliveryStatus({ po }: { po: PurchaseOrder }) {
 }
 
 export function InvoiceList({ rows, empty }: { rows: InvoiceRow[]; empty: string }) {
-  if (!rows.length) return <Empty>{empty}</Empty>;
+  if (!rows.length) return <None>{empty}</None>;
   return (
-    <ul className="divide-y divide-line text-sm">
+    <ul className="divide-y divide-line">
       {rows.map((r) => (
-        <li key={r.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-5 py-3">
+        <li key={r.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-2.5">
           <span>
             <Link href={`/runs/${r.id}`} className={linkLook}>
-              {r.number ?? "No number"}
+              {r.number ?? "No number read"}
             </Link>
             <span className="block text-muted">
               {when(r.at)}
@@ -54,59 +56,63 @@ const ACTION = { added: "added", edited: "changed", deleted: "deleted" };
 
 /** Every edit, newest first: what it was, what it became, why and when. */
 export function History({ changes, showRecord, existing }: { changes: RecordChange[]; showRecord?: boolean; existing?: (c: RecordChange) => boolean }) {
-  if (!changes.length) return <Empty>No changes since the demo records were loaded.</Empty>;
+  const [count, setCount] = useState(10);
+  if (!changes.length) return <None>No changes since the demo records were loaded.</None>;
   return (
-    <ol className="divide-y divide-line text-sm">
-      {changes.map((c) => {
-        const target = recordHref({ kind: c.kind === "vendor" ? "vendor" : "order", id: c.recordId });
-        const name = c.kind === "receipt" ? `${c.label} on ${c.recordId}` : c.label;
-        return (
-          <li key={c.id} className="grid gap-2 px-5 py-4">
-            <div className="flex flex-wrap justify-between gap-x-4">
-              <p className="font-medium">
-                {showRecord && existing?.(c) ? (
-                  <Link href={target} className={linkLook}>
-                    {name}
-                  </Link>
-                ) : (
-                  name
-                )}{" "}
-                {ACTION[c.action]}
+    <>
+      <ol className="divide-y divide-line">
+        {changes.slice(0, count).map((c) => {
+          const target = recordHref({ kind: c.kind === "vendor" ? "vendor" : "order", id: c.recordId });
+          const name = c.kind === "receipt" ? `${c.label} on ${c.recordId}` : c.label;
+          return (
+            <li key={c.id} className="grid gap-1.5 px-4 py-3">
+              <div className="flex flex-wrap justify-between gap-x-4">
+                <p className="font-medium">
+                  {showRecord && existing?.(c) ? (
+                    <Link href={target} className={linkLook}>
+                      {name}
+                    </Link>
+                  ) : (
+                    name
+                  )}{" "}
+                  {ACTION[c.action]}
+                </p>
+                <time dateTime={c.at} className="text-muted">
+                  {when(c.at)}
+                </time>
+              </div>
+              <dl className="grid gap-1.5">
+                {c.changes.map((f) => (
+                  <div key={f.field} className="grid gap-x-4 sm:grid-cols-[10rem_1fr]">
+                    <dt className="text-muted">{f.field}</dt>
+                    <dd className="min-w-0 break-words">
+                      {f.old !== null && (
+                        <>
+                          <span className="sr-only">Was </span>
+                          <del className="text-muted">{f.old}</del>
+                        </>
+                      )}
+                      {f.old !== null && f.new !== null && <span aria-hidden> → </span>}
+                      {f.new !== null ? (
+                        <>
+                          {f.old !== null && <span className="sr-only">, now </span>}
+                          <span className="font-medium">{f.new}</span>
+                        </>
+                      ) : (
+                        <span> (removed)</span>
+                      )}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              <p>
+                <span className="text-muted">Reason:</span> {c.reason}
               </p>
-              <time dateTime={c.at} className="text-muted">
-                {when(c.at)}
-              </time>
-            </div>
-            <dl className="grid gap-1.5">
-              {c.changes.map((f) => (
-                <div key={f.field} className="grid gap-x-4 sm:grid-cols-[10rem_1fr]">
-                  <dt className="text-muted">{f.field}</dt>
-                  <dd className="min-w-0 break-words">
-                    {f.old !== null && (
-                      <>
-                        <span className="sr-only">Was </span>
-                        <del className="text-muted">{f.old}</del>
-                      </>
-                    )}
-                    {f.old !== null && f.new !== null && <span aria-hidden> → </span>}
-                    {f.new !== null ? (
-                      <>
-                        {f.old !== null && <span className="sr-only">, now </span>}
-                        <span className="font-medium">{f.new}</span>
-                      </>
-                    ) : (
-                      <span> (removed)</span>
-                    )}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-            <p>
-              <span className="text-muted">Reason:</span> {c.reason}
-            </p>
-          </li>
-        );
-      })}
-    </ol>
+            </li>
+          );
+        })}
+      </ol>
+      <ShowMore shown={Math.min(count, changes.length)} total={changes.length} step={10} onChange={setCount} />
+    </>
   );
 }

@@ -1,6 +1,7 @@
 import { after } from "next/server";
 import { denied, isAllowed, viewerJson } from "@/lib/auth";
 import { expireStuckRuns, pool } from "@/lib/db";
+import { openEmails } from "@/lib/emails";
 import { BadFile, createRun, processRun } from "@/lib/pipeline/run";
 
 export const maxDuration = 300;
@@ -16,9 +17,9 @@ export async function GET() {
               (r.extracted->>'total')::numeric as total
        from runs r left join vendors v on v.id = r.vendor_id order by r.created_at desc limit 200`,
     ),
-    pool().query("select sender, subject, note, created_at from inbound_log order by created_at desc limit 10"),
+    openEmails(),
   ]);
-  return viewerJson({ runs: runs.rows, inbound: inbound.rows });
+  return viewerJson({ runs: runs.rows, inbound });
 }
 
 export async function POST(request: Request) {

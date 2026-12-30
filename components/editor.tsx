@@ -3,9 +3,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Edit } from "@/lib/records";
 import type { Warning } from "@/lib/types";
-import { ApiError, Button, post, Problem, requirePasscode, Spinner } from "./ui";
+import { ApiError, Button, post, Problem, requirePasscode } from "./ui";
 
-export const inputLook = "min-h-10 w-full min-w-0 rounded-lg border border-line-strong bg-surface px-3 py-2 font-normal aria-invalid:border-bad";
+export const inputLook = "min-h-10 w-full min-w-0 rounded border border-line-strong bg-surface px-3 py-2 font-normal max-md:text-base aria-invalid:border-bad";
 
 /** Label, control, hint and error, tied together for screen readers. */
 export function Field({ label, error, hint, children, hideLabel }: {
@@ -18,7 +18,7 @@ export function Field({ label, error, hint, children, hideLabel }: {
   const id = "f-" + label.toLowerCase().replace(/[^a-z0-9]+/g, "-");
   const notes = [hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(" ");
   return (
-    <div className="grid min-w-0 content-start gap-1 text-sm">
+    <div className="grid min-w-0 content-start gap-1">
       <label htmlFor={id} className={hideLabel ? "font-medium md:sr-only" : "font-medium"}>
         {label}
       </label>
@@ -96,7 +96,14 @@ export function useOpenForm<T>(reload: () => Promise<void>) {
       setError(err instanceof Error ? err.message : "The form could not be opened");
     }
   };
-  return { open, show, close: () => setOpen(null), error };
+  const close = () => {
+    setOpen(null);
+    // The form had the keyboard. Unless something else takes it, go back to the top of the page's content.
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) document.querySelector<HTMLElement>("main h1")?.focus();
+    });
+  };
+  return { open, show, close, error };
 }
 
 /** The same for a page that is only a form. */
@@ -111,7 +118,7 @@ export function PasscodeGate({ reload, children }: { reload: () => Promise<void>
   });
   if (form.open) return children;
   return (
-    <div className="grid justify-items-start gap-4 rounded-xl border border-line bg-surface p-5">
+    <div className="grid justify-items-start gap-4 rounded-md border border-line bg-surface p-5">
       <p>Editing records needs the passcode.</p>
       {form.error && <Problem>{form.error}</Problem>}
       <Button onClick={() => form.show(true)}>Enter the passcode</Button>
@@ -137,7 +144,7 @@ export function EditorFooter({ editor, saveLabel, onCancel, danger }: { editor: 
         {(p) => <input {...p} value={editor.reason} onChange={(e) => editor.setReason(e.target.value)} maxLength={500} placeholder="For example: confirmed with their accounts team by phone" />}
       </Field>
       {warnings.length > 0 && (
-        <fieldset className="grid gap-3 rounded-lg border border-warn bg-warn-soft p-4 text-sm">
+        <fieldset className="grid gap-3 rounded border border-warn bg-warn-soft p-4">
           <legend className="sr-only">Confirm before saving</legend>
           <p className="font-semibold text-warn">Check before saving</p>
           {warnings.map((w) => (
@@ -145,7 +152,7 @@ export function EditorFooter({ editor, saveLabel, onCancel, danger }: { editor: 
               <input
                 type="checkbox"
                 data-confirm
-                className="mt-0.5 size-5 shrink-0 accent-ink"
+                className="mt-0.5 size-5 shrink-0 accent-info"
                 checked={ticked.includes(w.code)}
                 onChange={(e) => editor.setTicked(e.target.checked ? [...ticked, w.code] : ticked.filter((c) => c !== w.code))}
               />
@@ -158,8 +165,8 @@ export function EditorFooter({ editor, saveLabel, onCancel, danger }: { editor: 
       )}
       {error && <Problem>{error}</Problem>}
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" tone={danger ? "danger" : "primary"} disabled={busy || waiting}>
-          {busy && <Spinner />} {saveLabel}
+        <Button type="submit" tone={danger ? "danger" : "primary"} busy={busy} disabled={waiting}>
+          {saveLabel}
         </Button>
         <Button tone="quiet" disabled={busy} onClick={onCancel}>
           Cancel
@@ -175,7 +182,7 @@ export function DeleteForm({ edit, what, onDone, onCancel }: { edit: Omit<Edit, 
   return (
     <form
       noValidate
-      className="grid gap-4 rounded-xl border border-bad bg-surface p-5"
+      className="grid gap-4 rounded-md border border-bad bg-surface p-5"
       onSubmit={(e) => {
         e.preventDefault();
         void editor.save();
